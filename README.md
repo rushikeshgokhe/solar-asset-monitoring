@@ -141,37 +141,37 @@ Steps 4 to 6 produced the core platform, step 8 made it automatic, and step 9 ma
 
 ```text
 .
-├── README.md
-├── requirements-dev.txt          # pytest, boto3 (local development)
-├── pytest.ini                    # test configuration
-├── .github/workflows/
-│   ├── ci.yml                    # pull requests: tests + terraform fmt, validate, plan
-│   ├── deploy.yml                # push to main: tests + terraform apply
-│   └── destroy.yml               # manual only: terraform destroy (type "destroy" to confirm)
-├── bootstrap/
-│   └── main.tf                   # one-time: GitHub OIDC provider + least-privilege deploy role
-├── src/
-│   └── processor/
-│       ├── handler.py            # Lambda entry point (S3 event -> S3 + DynamoDB + SNS)
-│       └── rules.py              # pure functions: parsing, rules, CSV output, summary
-├── tests/
-│   ├── test_rules.py             # rule boundaries, parsing, end-to-end
-│   ├── test_handler.py           # recursion and file-type guards
-│   └── test_reliability.py       # DynamoDB item keys, idempotency, storage logic
-├── terraform/
-│   ├── versions.tf               # Terraform + provider versions, S3 backend
-│   ├── variables.tf              # alert_email, project
-│   ├── main.tf                   # S3, SNS, IAM, Lambda, trigger, log group
-│   ├── reliability.tf            # DynamoDB, SQS dead-letter queue, failure routing, alarm
-│   └── outputs.tf                # bucket name, Lambda name, SNS topic ARN
-├── scripts/                      # helpers to generate and validate synthetic data
-├── data/
-│   └── solar_telemetry.csv       # synthetic telemetry (3,452 rows)
-└── reports/
-    ├── incident_register.csv     # sample incident output
-    ├── solar_telemetry_incidents.csv   # output from the deployed run
-    ├── *.pbix                    # Power BI dashboards
-    └── screenshots/              # deployment evidence
+â”œâ”€â”€ README.md
+â”œâ”€â”€ requirements-dev.txt          # pytest, boto3 (local development)
+â”œâ”€â”€ pytest.ini                    # test configuration
+â”œâ”€â”€ .github/workflows/
+â”‚   â”œâ”€â”€ ci.yml                    # pull requests: tests + terraform fmt, validate, plan
+â”‚   â”œâ”€â”€ deploy.yml                # push to main: tests + terraform apply
+â”‚   â””â”€â”€ destroy.yml               # manual only: terraform destroy (type "destroy" to confirm)
+â”œâ”€â”€ bootstrap/
+â”‚   â””â”€â”€ main.tf                   # one-time: GitHub OIDC provider + least-privilege deploy role
+â”œâ”€â”€ src/
+â”‚   â””â”€â”€ processor/
+â”‚       â”œâ”€â”€ handler.py            # Lambda entry point (S3 event -> S3 + DynamoDB + SNS)
+â”‚       â””â”€â”€ rules.py              # pure functions: parsing, rules, CSV output, summary
+â”œâ”€â”€ tests/
+â”‚   â”œâ”€â”€ test_rules.py             # rule boundaries, parsing, end-to-end
+â”‚   â”œâ”€â”€ test_handler.py           # recursion and file-type guards
+â”‚   â””â”€â”€ test_reliability.py       # DynamoDB item keys, idempotency, storage logic
+â”œâ”€â”€ terraform/
+â”‚   â”œâ”€â”€ versions.tf               # Terraform + provider versions, S3 backend
+â”‚   â”œâ”€â”€ variables.tf              # alert_email, project
+â”‚   â”œâ”€â”€ main.tf                   # S3, SNS, IAM, Lambda, trigger, log group
+â”‚   â”œâ”€â”€ reliability.tf            # DynamoDB, SQS dead-letter queue, failure routing, alarm
+â”‚   â””â”€â”€ outputs.tf                # bucket name, Lambda name, SNS topic ARN
+â”œâ”€â”€ scripts/                      # helpers to generate and validate synthetic data
+â”œâ”€â”€ data/
+â”‚   â””â”€â”€ solar_telemetry.csv       # synthetic telemetry (3,452 rows)
+â””â”€â”€ reports/
+    â”œâ”€â”€ incident_register.csv     # sample incident output
+    â”œâ”€â”€ solar_telemetry_incidents.csv   # output from the deployed run
+    â”œâ”€â”€ *.pbix                    # Power BI dashboards
+    â””â”€â”€ screenshots/              # deployment evidence
 ```
 
 ---
@@ -269,8 +269,8 @@ flowchart LR
 
 | Incident type | Condition | Severity |
 |---|---|---|
-| `ZERO_POWER` | Irradiance at least 200 W/m² and AC power at most 1 kW | HIGH |
-| `HIGH_TEMPERATURE` | Inverter temperature at least 80 °C | HIGH |
+| `ZERO_POWER` | Irradiance at least 200 W/mÂ² and AC power at most 1 kW | HIGH |
+| `HIGH_TEMPERATURE` | Inverter temperature at least 80 Â°C | HIGH |
 | `MISSING_TELEMETRY` | Gap above 5 minutes between consecutive readings of the same site and inverter | MEDIUM |
 
 These thresholds are illustrative. A production system would need equipment-specific limits, time windows and false-positive review.
@@ -421,7 +421,7 @@ pip install -r requirements-dev.txt
 python -m pytest -q
 ```
 
-20 tests: boundary checks for each rule (for example exactly 200 W/m², exactly 80 °C, exactly 5 minutes), unsorted input, per-inverter gap logic, malformed-row handling, CSV output, handler guards against wrong prefixes and file types, and the DynamoDB item keys, idempotent keys and storage logic (tested with a fake table, so no AWS is needed).
+20 tests: boundary checks for each rule (for example exactly 200 W/mÂ², exactly 80 Â°C, exactly 5 minutes), unsorted input, per-inverter gap logic, malformed-row handling, CSV output, handler guards against wrong prefixes and file types, and the DynamoDB item keys, idempotent keys and storage logic (tested with a fake table, so no AWS is needed).
 
 ---
 
@@ -498,4 +498,4 @@ AWS (S3, Lambda, SNS, SQS, DynamoDB, IAM, CloudWatch), Terraform and Infrastruct
 ## Author
 
 **Rushikesh Gokhe**: Cloud, DevOps and Python automation
-[LinkedIn](https://linkedin.com/in/rushikeshgokhe) · [GitHub](https://github.com/rushikeshgokhe)
+[LinkedIn](https://linkedin.com/in/rushikeshgokhe) Â· [GitHub](https://github.com/rushikeshgokhe)
