@@ -1,17 +1,33 @@
+
+# Terraform generated files and state
 .terraform/
 *.tfstate
 *.tfstate.*
+*.tfvars
+*.tfvars.json
 *.zip
-.env
-__pycache__/
-.pytest_cache/
-.aws/
-*.tfvars
-*.tfvars
-reports/screenshots/Screenshot*.png
 
-# Python virtual environment
+# Keep Terraform dependency lock file tracked
+# .terraform.lock.hcl
+
+# Python virtual environment and cache
 .venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
 
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+.aws/
+*.pem
+*.key
 
+# Local project data
 data/incoming/
+
+# Screenshot files generated outside the curated evidence set
+reports/screenshots/Screenshot*.png

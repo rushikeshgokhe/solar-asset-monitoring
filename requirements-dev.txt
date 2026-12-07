@@ -3,4 +3,4 @@ boto3
 fastapi
 uvicorn[standard]
 requests
-moto[dynamodb]
+moto[s3,dynamodb]

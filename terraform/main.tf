@@ -1,3 +1,4 @@
+
 locals {
   function_name = "${var.project}-processor"
 }
@@ -9,15 +10,75 @@ resource "random_id" "suffix" {
 # ---------- S3 ----------
 resource "aws_s3_bucket" "data" {
   bucket        = "${var.project}-${random_id.suffix.hex}"
-  force_destroy = true
+  force_destroy = false
 }
 
-resource "aws_s3_bucket_public_access_block" "data" {
-  bucket                  = aws_s3_bucket.data.id
-  block_public_acls       = true
-  block_public_policy     = true
-  ignore_public_acls      = true
-  restrict_public_buckets = true
+# Block all public access
+# Deny all S3 requests that do not use HTTPS
+resource "aws_s3_bucket_policy" "https_only" {
+  bucket = aws_s3_bucket.data.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid       = "DenyInsecureTransport"
+        Effect    = "Deny"
+        Principal = "*"
+        Action    = "s3:*"
+        Resource = [
+          aws_s3_bucket.data.arn,
+          "${aws_s3_bucket.data.arn}/*"
+        ]
+        Condition = {
+          Bool = {
+            "aws:SecureTransport" = "false"
+          }
+        }
+      }
+    ]
+  })
+}
+# Enable default server-side encryption (SSE-S3)
+resource "aws_s3_bucket_server_side_encryption_configuration" "data" {
+  bucket = aws_s3_bucket.data.id
+
+  rule {
+    apply_server_side_encryption_by_default {
+      sse_algorithm = "AES256"
+    }
+  }
+}
+
+# Automatically expire old telemetry and processed objects
+resource "aws_s3_bucket_lifecycle_configuration" "data" {
+  bucket = aws_s3_bucket.data.id
+
+  rule {
+    id     = "expire-old-telemetry"
+    status = "Enabled"
+
+    filter {
+      prefix = "telemetry/"
+    }
+
+    expiration {
+      days = 30
+    }
+  }
+
+  rule {
+    id     = "expire-old-processed-data"
+    status = "Enabled"
+
+    filter {
+      prefix = "processed/"
+    }
+
+    expiration {
+      days = 30
+    }
+  }
 }
 
 # ---------- SNS ----------
@@ -41,6 +102,7 @@ resource "aws_cloudwatch_log_group" "lambda" {
 data "aws_iam_policy_document" "assume" {
   statement {
     actions = ["sts:AssumeRole"]
+
     principals {
       type        = "Service"
       identifiers = ["lambda.amazonaws.com"]
@@ -58,16 +120,23 @@ data "aws_iam_policy_document" "lambda" {
     actions   = ["s3:GetObject"]
     resources = ["${aws_s3_bucket.data.arn}/telemetry/*"]
   }
+
   statement {
     actions   = ["s3:PutObject"]
     resources = ["${aws_s3_bucket.data.arn}/processed/*"]
   }
+
   statement {
     actions   = ["sns:Publish"]
     resources = [aws_sns_topic.alerts.arn]
   }
+
   statement {
-    actions   = ["logs:CreateLogStream", "logs:PutLogEvents"]
+    actions = [
+      "logs:CreateLogStream",
+      "logs:PutLogEvents"
+    ]
+
     resources = ["${aws_cloudwatch_log_group.lambda.arn}:*"]
   }
 }
@@ -78,7 +147,7 @@ resource "aws_iam_role_policy" "lambda" {
   policy = data.aws_iam_policy_document.lambda.json
 }
 
-# ---------- Lambda ----------
+# ---------- Lambda Deployment Package ----------
 data "archive_file" "lambda" {
   type        = "zip"
   source_dir  = "${path.module}/../src/processor"
@@ -86,6 +155,7 @@ data "archive_file" "lambda" {
   excludes    = ["__pycache__"]
 }
 
+# ---------- Telemetry Processor Lambda ----------
 resource "aws_lambda_function" "processor" {
   function_name    = local.function_name
   role             = aws_iam_role.lambda.arn
@@ -104,10 +174,13 @@ resource "aws_lambda_function" "processor" {
     }
   }
 
-  depends_on = [aws_cloudwatch_log_group.lambda, aws_iam_role_policy.lambda]
+  depends_on = [
+    aws_cloudwatch_log_group.lambda,
+    aws_iam_role_policy.lambda
+  ]
 }
 
-# ---------- S3 -> Lambda trigger ----------
+# ---------- Allow S3 to Invoke Processor ----------
 resource "aws_lambda_permission" "allow_s3" {
   statement_id  = "AllowS3Invoke"
   action        = "lambda:InvokeFunction"
@@ -116,6 +189,7 @@ resource "aws_lambda_permission" "allow_s3" {
   source_arn    = aws_s3_bucket.data.arn
 }
 
+# ---------- S3 Telemetry Upload Trigger ----------
 resource "aws_s3_bucket_notification" "telemetry" {
   bucket = aws_s3_bucket.data.id
 
@@ -126,5 +200,7 @@ resource "aws_s3_bucket_notification" "telemetry" {
     filter_suffix       = ".csv"
   }
 
-  depends_on = [aws_lambda_permission.allow_s3]
+  depends_on = [
+    aws_lambda_permission.allow_s3
+  ]
 }

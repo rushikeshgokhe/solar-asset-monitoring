@@ -18,23 +18,27 @@ variable "enable_scheduled_generator" {
 }
 
 # ---------- Secure Jira credentials in SSM Parameter Store (Free Tier) ----------
+
+# ---------- Secure Jira credentials in SSM Parameter Store ----------
 resource "aws_ssm_parameter" "jira_email" {
-  name  = "/${var.project}/jira/email"
-  type  = "SecureString"
-  value = "placeholder@example.com"
+  name             = "/${var.project}/jira/email"
+  type             = "SecureString"
+  value_wo         = "placeholder@example.com"
+  value_wo_version = 1
 
   lifecycle {
-    ignore_changes = [value]
+    ignore_changes = [value_wo]
   }
 }
 
 resource "aws_ssm_parameter" "jira_token" {
-  name  = "/${var.project}/jira/api_token"
-  type  = "SecureString"
-  value = "placeholder-token"
+  name             = "/${var.project}/jira/api_token"
+  type             = "SecureString"
+  value_wo         = "placeholder-token"
+  value_wo_version = 1
 
   lifecycle {
-    ignore_changes = [value]
+    ignore_changes = [value_wo]
   }
 }
 
@@ -47,7 +51,7 @@ resource "aws_sqs_queue" "ticket_dlq" {
 
 resource "aws_sqs_queue" "tickets" {
   name                       = "${var.project}-tickets"
-  visibility_timeout_seconds = 60
+  visibility_timeout_seconds = 180
   message_retention_seconds  = 345600
   sqs_managed_sse_enabled    = true
 

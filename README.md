@@ -1,442 +1,535 @@
-[README_final.md](https://github.com/user-attachments/files/34068054/README_final.md)
+# Cloud-Native Solar Asset Monitoring & O&M Incident Automation Platform
 
-$readme = @'
-# Solar Asset Monitoring Platform on AWS
-
-![AWS](https://img.shields.io/badge/AWS-S3%20%7C%20Lambda%20%7C%20DynamoDB%20%7C%20SQS%20%7C%20SNS%20%7C%20EventBridge%20%7C%20SSM-FF9900?logo=amazonaws&logoColor=white)
+![AWS](https://img.shields.io/badge/AWS-S3%20%7C%20Lambda%20%7C%20DynamoDB%20%7C%20SQS%20%7C%20SNS-FF9900?logo=amazonaws&logoColor=white)
 ![Terraform](https://img.shields.io/badge/IaC-Terraform-7B42BC?logo=terraform&logoColor=white)
 ![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
-![Tests](https://img.shields.io/badge/tests-61%20passing-brightgreen)
-![CI/CD](https://img.shields.io/badge/CI%2FCD-GitHub%20Actions%20%2B%20OIDC-2088FF?logo=githubactions&logoColor=white)
+![Tests](https://img.shields.io/badge/tests-134%20passing-brightgreen)
+![CI](https://img.shields.io/badge/CI-GitHub%20Actions-2088FF?logo=githubactions&logoColor=white)
 ![Region](https://img.shields.io/badge/region-ap--south--1-informational)
 
-An **event-driven, serverless monitoring pipeline** for solar inverter telemetry, provisioned entirely with **Terraform**.
-Scheduled synthetic telemetry generation (or uploading a CSV to S3) triggers a Python Lambda pipeline that validates and analyses the data, correlates recurring faults across a **15-minute sliding window** in **DynamoDB**, writes an incident register back to S3, sends an email summary through Amazon SNS, and asynchronously dispatches **Jira maintenance tickets** via **SQS** and **SSM Parameter Store**.
-Every change is tested and deployed automatically by **GitHub Actions**, which signs in to AWS with **OpenID Connect (OIDC)**, so no AWS access keys are stored anywhere.
+An event-driven, serverless platform that automates solar asset telemetry processing, incident detection, communication-health monitoring, and Jira ticket creation using AWS, Python, and Terraform.
 
-> **Data notice:** this project uses **synthetic** solar telemetry only. It contains no employer, client or real operational data.
+The project demonstrates cloud monitoring and operational automation patterns using synthetic solar telemetry. It combines automated data ingestion, rule-based detection, incident lifecycle management, device communication watchdogs, notifications, and ticket automation.
+
+> **Data notice:** The project uses synthetic telemetry. It does not contain employer, client, or real operational data. The telemetry generator simulates readings; it does not connect to actual inverter or OEM APIs.
 
 ---
 
 ## Table of contents
 
-1. [Why this project](#why-this-project)
+1. [Project overview](#project-overview)
 2. [Architecture](#architecture)
-3. [How it works](#how-it-works)
-4. [Tech stack](#tech-stack)
-5. [Build journey, start to end](#build-journey-start-to-end)
-6. [Repository structure](#repository-structure)
-7. [Infrastructure (Terraform)](#infrastructure-terraform)
-8. [CI/CD pipeline](#cicd-pipeline)
-9. [Security design](#security-design)
-10. [Processing logic and data model](#processing-logic-and-data-model)
-11. [Tested results](#tested-results)
-12. [Screenshots](#screenshots)
-13. [Run it yourself](#run-it-yourself)
-14. [Run the tests](#run-the-tests)
-15. [Cost and clean-up](#cost-and-clean-up)
+3. [Telemetry processing workflow](#telemetry-processing-workflow)
+4. [Communication watchdog](#communication-watchdog)
+5. [Incident detection rules](#incident-detection-rules)
+6. [Jira ticket automation](#jira-ticket-automation)
+7. [Reliability and observability](#reliability-and-observability)
+8. [Technology stack](#technology-stack)
+9. [Infrastructure as Code](#infrastructure-as-code)
+10. [Security design](#security-design)
+11. [Testing and validation](#testing-and-validation)
+12. [Repository structure](#repository-structure)
+13. [Run locally](#run-locally)
+14. [Terraform workflow](#terraform-workflow)
+15. [Cost awareness and cleanup](#cost-awareness-and-cleanup)
 16. [Design decisions](#design-decisions)
-17. [Challenges and how I solved them](#challenges-and-how-i-solved-them)
-18. [Known limitations](#known-limitations)
-19. [Roadmap](#roadmap)
-20. [Skills demonstrated](#skills-demonstrated)
-21. [Troubleshooting](#troubleshooting)
-22. [Author](#author)
+17. [Known limitations](#known-limitations)
+18. [Future improvements](#future-improvements)
+19. [Skills demonstrated](#skills-demonstrated)
+20. [Author](#author)
 
 ---
 
-## Why this project
+## Project overview
 
-Solar asset operators receive large volumes of inverter data and need to spot problems quickly. This project shows how to build that workflow with cloud-native building blocks and DevOps practices:
+Solar asset operations involve monitoring multiple sites, inverters, and telemetry streams. Missing readings, abnormal output, overheating, and communication failures can require investigation and maintenance action.
 
-- **Serverless and event-driven**: no servers to manage; scheduled EventBridge ingestion and S3 event notifications start processing automatically.
-- **Infrastructure as Code**: the whole environment is created and destroyed with Terraform, so it is repeatable and reviewable.
-- **Least-privilege security**: private storage, encrypted SSM secrets, and narrowly scoped IAM permissions per Lambda.
-- **Observable**: structured JSON logs in CloudWatch and email alerts through SNS.
-- **Reliable**: failed events land in dead-letter queues, a CloudWatch alarm emails on errors, recurring faults correlate across 15-minute windows in DynamoDB without duplicates, and Jira ticket creation is decoupled via SQS.
-- **Tested**: the processing logic is separated from AWS code and covered by 61 unit and integration tests.
+This project demonstrates how to automate parts of that workflow using AWS serverless services.
+
+### Key capabilities
+
+- **Automated telemetry generation:** A scheduled Lambda can generate synthetic inverter readings and upload CSV files to Amazon S3.
+- **Event-driven ingestion:** S3 object creation triggers a processing Lambda.
+- **Rule-based incident detection:** Python evaluates telemetry against configurable demonstration thresholds.
+- **Incident persistence:** DynamoDB stores incident records and supports lifecycle tracking.
+- **Communication watchdog:** A scheduled process checks whether expected devices are reporting telemetry.
+- **Recovery handling:** Communication incidents can be closed when devices report fresh telemetry again.
+- **Notifications:** Amazon SNS sends incident and recovery notifications, with retry handling.
+- **Jira integration:** SQS-driven ticket processing creates or comments on Jira issues.
+- **Observability:** CloudWatch Logs, custom metrics, and alarms provide operational visibility.
+- **Infrastructure as Code:** Terraform defines the AWS infrastructure.
+- **CI checks:** GitHub Actions validates code and infrastructure changes.
 
 ---
 
 ## Architecture
 
+### Main telemetry and ticket automation flow
+
 ```mermaid
-flowchart LR
-    EB["EventBridge<br/>rate(5 minutes)"] -->|"scheduled trigger"| GEN["Lambda: Generator<br/>Python 3.12"]
-    GEN -->|"writes CSV"| S3IN["S3 bucket<br/>telemetry/ prefix"]
-    U["Telemetry CSV"] -->|"upload"| S3IN
-    S3IN -->|"ObjectCreated event<br/>prefix telemetry/ and suffix .csv"| L["AWS Lambda: Processor<br/>Python 3.12"]
-    L -->|"writes incident CSV"| S3OUT["S3 bucket<br/>processed/ prefix"]
-    L -->|"publishes summary"| SNS["Amazon SNS topic"]
-    SNS --> M["Email alert"]
-    L -->|"JSON logs"| CW["CloudWatch Logs<br/>7-day retention"]
-    L -->|"TransactWriteItems<br/>15-min correlation"| DDB["DynamoDB<br/>EVENT + INCIDENT items"]
-    L -->|"enqueues new incidents"| SQS["SQS tickets queue"]
-    SQS -->|"event source mapping"| TPROC["Lambda: Ticket Processor<br/>Python 3.12"]
-    SSM["SSM Parameter Store<br/>SecureString"] -.->|"Jira credentials"| TPROC
-    TPROC -->|"creates issue"| JIRA["Jira Cloud REST API"]
-    TPROC -.->|"failed after 3 retries"| TDLQ["SQS ticket dead-letter queue"]
-    L -.->|"failed after 2 retries"| DLQ["SQS dead-letter queue"]
-    L -.->|"Errors metric"| ALARM["CloudWatch alarm"]
-    ALARM -->|"notifies"| SNS
-    S3OUT -.->|"manual import"| PBI["Power BI dashboard"]
-    TF["Terraform"] -.->|"provisions"| S3IN
-    TF -.-> L
-    TF -.-> SNS
-    TF -.-> CW
+flowchart TD
+    EB["EventBridge schedule"] --> GEN["Telemetry Generator Lambda"]
+    GEN --> S3["Amazon S3 - telemetry/"]
+    UP["Manual CSV upload"] --> S3
+
+    S3 -->|"ObjectCreated"| PROC["Telemetry Processor Lambda"]
+    PROC --> RULES["Validation and detection rules"]
+
+    RULES --> OUT["S3 - processed/"]
+    RULES --> DDB["DynamoDB - incident records"]
+    RULES --> SNS["Amazon SNS"]
+    RULES --> QUEUE["Amazon SQS - ticket queue"]
+
+    SNS --> EMAIL["Email notifications"]
+    QUEUE --> TICKET["Ticket Processor Lambda"]
+    TICKET --> SSM["SSM Parameter Store"]
+    TICKET --> JIRA["Jira Cloud REST API"]
+
+    PROC --> CW["CloudWatch Logs and alarms"]
+    TICKET --> CW
+```
+
+### Communication watchdog flow
+
+```mermaid
+flowchart TD
+    SCHEDULE["EventBridge watchdog schedule"]
+    SCHEDULE --> WATCH["Communication Watchdog Lambda"]
+
+    WATCH --> LAST["DynamoDB last-seen telemetry"]
+    WATCH --> CHECK["Device health evaluation"]
+
+    CHECK --> INCIDENT["Communication incident repository"]
+    CHECK --> RECOVERY["Recovery evaluation"]
+
+    INCIDENT --> SNS["SNS notifications"]
+    RECOVERY --> SNS
+
+    WATCH --> METRICS["CloudWatch custom metrics"]
+    METRICS --> ALARMS["CloudWatch alarms"]
+```
+
+The generator and watchdog schedules are configurable and disabled by default in the Terraform configuration.
 
 ---
 
-## How it works
+## Telemetry processing workflow
 
-1. **Upload.** A telemetry CSV is uploaded to the `telemetry/` prefix of a private S3 bucket.
-2. **Trigger.** S3 emits an `ObjectCreated` event. The bucket notification is filtered to the prefix `telemetry/` and the suffix `.csv`.
-3. **Process.** The Lambda function reads the **bucket name and object key from the event** (no hard-coded file names), parses and validates every row, and skips malformed rows while counting them.
-4. **Detect.** The rules engine evaluates each reading and builds a list of incident records.
-5. **Store.** Results are written to `processed/<input-name>_incidents.csv`.
-6. **Persist.** Each incident is written to a DynamoDB table. The key is built from site, inverter, timestamp and incident type, so processing the same file twice overwrites items instead of duplicating them.
-7. **Alert.** If incidents exist, Lambda publishes a summary (rows processed, rows skipped, incident counts by type) to an SNS topic, which emails the subscriber.
-8. **Observe.** Each run writes a structured JSON log line to CloudWatch Logs, and a CloudWatch alarm emails you through SNS when the function reports an error.
-9. **Recover.** If an invocation still fails after two retries, the event is sent to an SQS dead-letter queue (14-day retention) for inspection.
-10. **Report.** The incident CSV can be imported into Power BI for KPI cards, charts and filters.
+1. **Generate or upload telemetry.** A scheduled generator can create synthetic CSV readings. A CSV can also be uploaded manually to the S3 `telemetry/` prefix.
+2. **Trigger processing.** S3 sends an ObjectCreated event for matching telemetry files.
+3. **Read and validate.** The processor reads the object, parses the CSV, and validates its records.
+4. **Evaluate rules.** The processing logic checks readings for configured abnormal conditions.
+5. **Normalize incidents.** Related detections are grouped using the configured incident window.
+6. **Persist results.** Incident records are stored in DynamoDB, and processed output is written to S3.
+7. **Notify operations.** SNS publishes incident notifications.
+8. **Queue ticket work.** Eligible incidents are sent to SQS for Jira ticket processing.
+9. **Record device activity.** The processor updates the last-seen record for each recognized site and inverter.
 
-**Recursion safety:** the trigger only fires for `telemetry/*.csv`, and Lambda writes only to `processed/`. The function can never invoke itself, and the handler also ignores any key outside `telemetry/` or without a `.csv` extension.
+The telemetry generator produces simulated readings. It is not an integration with a real solar monitoring platform or equipment API.
 
 ---
 
-## Tech stack
+## Communication watchdog
 
-| Area | Tools |
+The communication watchdog is a separate scheduled monitoring process.
+
+It checks the last-seen telemetry timestamp for the expected devices across four synthetic sites, with three inverters per site.
+
+### Device health states
+
+| State | Meaning |
 |---|---|
-| Cloud | AWS S3, Lambda (Python 3.12), SNS, SQS, DynamoDB, IAM, CloudWatch (Logs and Alarms) |
-| Infrastructure as Code | Terraform 1.10+, AWS provider 6.x, remote state in S3 with state locking |
-| CI/CD | GitHub Actions, OpenID Connect (OIDC) role assumption, pytest in the pipeline |
-| Language and testing | Python 3.12, pytest, boto3 |
-| Reporting | Power BI Desktop, DAX |
-| Tooling | AWS CLI v2, Git, GitHub, VS Code |
+| HEALTHY | A recent telemetry timestamp is available |
+| STALE | The latest known timestamp is older than the configured threshold |
+| UNKNOWN | No usable last-seen timestamp is available |
+
+The default stale threshold is 10 minutes.
+
+### Communication incident handling
+
+- If all expected inverters at a site are confirmed stale, the watchdog creates a site-level communication-loss incident.
+- If only individual inverters are stale, it creates inverter-level communication incidents.
+- Unknown devices are not automatically treated as confirmed offline devices.
+- When fresh telemetry is received, the watchdog evaluates whether the communication incident can be closed.
+- Incident records track their status and timestamps.
+
+Communication notifications are sent for newly created, reopened, and recovered incidents. Repeated updates do not intentionally generate duplicate notifications.
 
 ---
 
-## Build journey, start to end
+## Incident detection rules
 
-The project was built in nine steps. Each step was finished and verified before the next one began.
+The platform uses demonstration rules rather than machine learning.
 
-| Step | What I did | Tools | Outcome |
-|---|---|---|---|
-| 1 | Installed the tooling | AWS CLI v2, Terraform, Git, Python | All four `--version` checks worked |
-| 2 | Secured the AWS account and connected the laptop | MFA, IAM user, AWS Budget, `aws configure` | `aws sts get-caller-identity` returned my identity |
-| 3 | Refactored the processing logic into pure functions and wrote tests | Python, pytest | 15 tests passing; 3,452 rows analysed locally with 25 incident records |
-| 4 | Created the Terraform foundation | S3 state bucket (private, versioned), S3 backend with lock file | `terraform init` and `validate` succeeded |
-| 5 | Wrote the core infrastructure as code | Terraform | Plan of 11 resources: S3, SNS, IAM, Lambda, S3 trigger, log group |
-| 6 | Applied, tested end to end, captured evidence, destroyed | Terraform, AWS CLI | CSV in, incident register and email out, then everything removed |
-| 7 | Published the repository | Git, GitHub | Public repository with README and screenshots |
-| 8 | Built CI/CD with keyless login | GitHub Actions, OIDC, a bootstrap Terraform folder | Pull-request checks, automatic deploy on merge and a manual destroy button, all green |
-| 9 | Added reliability | DynamoDB, SQS dead-letter queue, CloudWatch alarm | 20 tests, 16 resources; failed event reached the queue and the alarm fired |
+| Incident | Detection condition | Severity |
+|---|---|---|
+| `ZERO_POWER` | GHI >= 200 W/m² and AC power <= 1 kW | HIGH |
+| `HIGH_TEMPERATURE` | Inverter temperature >= 80 °C | HIGH |
+| `MISSING_TELEMETRY` | Gap greater than 5 minutes between consecutive readings for a device | MEDIUM |
+| `INVERTER_COMMUNICATION_LOSS` | Individual inverter exceeds the 10-minute stale threshold | MEDIUM |
+| `SITE_COMMUNICATION_LOSS` | All expected inverters at a site are confirmed stale | HIGH |
 
-Steps 4 to 6 produced the core platform, step 8 made it automatic, and step 9 made it dependable.
+These thresholds are illustrative. Production use would require equipment-specific limits, appropriate time windows, and operational review.
+
+### Incident lifecycle
+
+The telemetry incident normalizer supports a lifecycle such as:
+
+`NEW → OPEN → RESOLVED`
+
+Communication incidents separately track OPEN and CLOSED states.
+
+The repository uses deterministic keys and conditional DynamoDB operations to reduce duplicate records and handle repeated processing.
+
+---
+
+## Jira ticket automation
+
+The ticket workflow separates incident detection from external ticket creation.
+
+1. The telemetry processor sends ticket work to an SQS queue.
+2. The ticket processor receives a message.
+3. It retrieves the required Jira configuration and credentials from AWS Systems Manager Parameter Store.
+4. It checks the DynamoDB incident record.
+5. It reserves ticket creation using a conditional update.
+6. It creates a Jira issue through the Jira Cloud REST API.
+7. It saves the Jira issue identifier against the incident record.
+8. Repeated messages can detect an existing ticket and avoid normal duplicate creation.
+9. Closed incidents can use the existing Jira issue for a comment rather than creating another issue.
+
+### Ticket creation protection
+
+The ticket processor uses a temporary reservation/lease to reduce the chance that concurrent SQS deliveries create duplicate Jira issues.
+
+This is a duplicate-protection mechanism, not a guarantee of exactly-once processing across Jira and DynamoDB. A failure between Jira issue creation and saving the Jira identifier can still require reconciliation.
+
+### Credential handling
+
+Jira credentials are stored as SecureString parameters in AWS Systems Manager Parameter Store. They are not intended to be committed to source control.
+
+---
+
+## Reliability and observability
+
+The project includes several operational safeguards.
+
+| Area | Implementation |
+|---|---|
+| Failed processor invocations | Lambda asynchronous failure destination to SQS |
+| Failed ticket processing | Ticket queue dead-letter queue |
+| SQS processing | Single-message batch configuration for ticket processing |
+| Ticket visibility | Queue visibility timeout configured longer than the ticket Lambda timeout |
+| Incident persistence | DynamoDB conditional operations and stable record keys |
+| Notification failures | Per-notification error isolation and retry handling |
+| SNS retry policy | Up to three attempts with increasing delay for retryable errors |
+| Watchdog logging | Structured JSON logs |
+| Device health | HEALTHY, STALE, and UNKNOWN counts |
+| Custom metrics | CloudWatch metrics for device health, incidents, notifications, and publishing failures |
+| Alarms | Processor errors and watchdog operational metrics |
+
+SNS notifications are retried for selected transient errors. The current implementation does not include a durable notification outbox, so a notification that exhausts retries is reported but is not guaranteed to be delivered later.
+
+### CloudWatch watchdog metrics
+
+The watchdog publishes metrics under the configurable namespace:
+
+`SolarMonitoring/CommunicationWatchdog`
+
+Metrics include:
+
+- `DevicesChecked`
+- `HealthyDevices`
+- `StaleDevices`
+- `UnknownDevices`
+- `IncidentsDetected`
+- `IncidentsCreated`
+- `IncidentsUpdated`
+- `IncidentsReopened`
+- `IncidentsClosed`
+- `NotificationsSent`
+- `NotificationsFailed`
+
+Metric publishing is configurable in the application. The watchdog Terraform configuration enables it for the Lambda environment.
+
+---
+
+## Technology stack
+
+| Area | Technologies |
+|---|---|
+| Cloud platform | AWS |
+| Storage | Amazon S3 |
+| Compute | AWS Lambda |
+| Event scheduling | Amazon EventBridge |
+| Messaging | Amazon SQS |
+| Notifications | Amazon SNS |
+| Database | Amazon DynamoDB |
+| Secrets and configuration | AWS Systems Manager Parameter Store |
+| Monitoring | Amazon CloudWatch Logs, Metrics, and Alarms |
+| Infrastructure as Code | Terraform |
+| Programming | Python |
+| Testing | pytest, boto3, moto |
+| CI | GitHub Actions |
+| Authentication for CI | AWS IAM and GitHub OIDC |
+| Version control | Git and GitHub |
+| External ticketing | Jira Cloud REST API |
+
+AWS region configured in Terraform: `ap-south-1` (Mumbai).
+
+---
+
+## Infrastructure as Code
+
+Terraform defines the infrastructure for the telemetry processor, generator, watchdog, ticket processor, messaging, storage, permissions, and monitoring.
+
+The configuration includes resources such as:
+
+- S3 bucket, public-access controls, encryption, HTTPS-only bucket policy, and lifecycle rules.
+- SNS topic and email subscription.
+- Lambda functions and CloudWatch log groups.
+- IAM roles and narrowly scoped policies.
+- DynamoDB incident table.
+- SQS ticket queue and dead-letter queues.
+- Lambda failure destination configuration.
+- EventBridge schedules and targets.
+- Systems Manager SecureString parameters.
+- CloudWatch metric alarms and log metric filters.
+
+### Configuration safety
+
+- Scheduled telemetry generation is disabled by default.
+- The communication watchdog schedule is disabled by default.
+- S3 data is configured for server-side encryption.
+- Public access is blocked.
+- Insecure transport is denied by the bucket policy.
+- Log retention is configured to limit long-term storage.
+- Jira parameter values use Terraform write-only configuration where supported.
+
+### Current infrastructure status
+
+The original core telemetry pipeline was deployed and tested previously. AWS resources were subsequently destroyed to avoid ongoing charges.
+
+The expanded watchdog and Jira reliability implementation has been tested locally. Its latest Terraform plan showed:
+
+`Plan: 47 to add, 0 to change, 0 to destroy.`
+
+This was a Terraform plan only. The expanded configuration has **not** been applied to AWS.
+
+---
+
+## Security design
+
+| Control | Implementation |
+|---|---|
+| S3 public access | All public-access block settings enabled |
+| Data encryption | S3 server-side encryption |
+| Transport security | HTTPS-only bucket policy |
+| IAM | Dedicated roles and scoped resource permissions |
+| AWS CI authentication | GitHub Actions OIDC rather than long-lived AWS access keys |
+| Jira credentials | SSM Parameter Store SecureString |
+| Sensitive Terraform values | Write-only parameter configuration where supported |
+| Logging | CloudWatch log groups with configured retention |
+| Git hygiene | Keep `.tfvars`, state files, credentials, and local environment files out of Git |
+
+Never commit AWS credentials, Jira API tokens, Terraform state, or personal account information.
+
+---
+
+## Testing and validation
+
+The latest recorded full local test run completed with:
+
+**134 tests passed.**
+
+The test suite covers areas including:
+
+- Telemetry parsing and processing.
+- Detection rule boundaries.
+- Incident persistence and idempotency.
+- Device last-seen updates.
+- Communication health evaluation.
+- Communication incident creation, updates, and recovery.
+- Watchdog notification behavior.
+- SNS retry and error handling.
+- CloudWatch metric validation and publishing.
+- Jira ticket creation and duplicate-delivery protection.
+
+The expanded implementation's latest recorded test result is a local test result. It does not mean the expanded infrastructure has been deployed to AWS.
+
+### Run the full test suite
+
+From the repository root on Windows PowerShell:
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest .\tests -v
+```
+
+### Terraform formatting and validation
+
+```powershell
+terraform -chdir=terraform fmt -check
+terraform -chdir=terraform validate
+```
+
+### Terraform plan
+
+```powershell
+terraform -chdir=terraform plan
+```
+
+A plan previews infrastructure changes. It does not create AWS resources.
 
 ---
 
 ## Repository structure
 
 ```text
-.
-â”œâ”€â”€ README.md
-â”œâ”€â”€ requirements-dev.txt          # pytest, boto3 (local development)
-â”œâ”€â”€ pytest.ini                    # test configuration
-â”œâ”€â”€ .github/workflows/
-â”‚   â”œâ”€â”€ ci.yml                    # pull requests: tests + terraform fmt, validate, plan
-â”‚   â”œâ”€â”€ deploy.yml                # push to main: tests + terraform apply
-â”‚   â””â”€â”€ destroy.yml               # manual only: terraform destroy (type "destroy" to confirm)
-â”œâ”€â”€ bootstrap/
-â”‚   â””â”€â”€ main.tf                   # one-time: GitHub OIDC provider + least-privilege deploy role
-â”œâ”€â”€ src/
-â”‚   â””â”€â”€ processor/
-â”‚       â”œâ”€â”€ handler.py            # Lambda entry point (S3 event -> S3 + DynamoDB + SNS)
-â”‚       â””â”€â”€ rules.py              # pure functions: parsing, rules, CSV output, summary
-â”œâ”€â”€ tests/
-â”‚   â”œâ”€â”€ test_rules.py             # rule boundaries, parsing, end-to-end
-â”‚   â”œâ”€â”€ test_handler.py           # recursion and file-type guards
-â”‚   â””â”€â”€ test_reliability.py       # DynamoDB item keys, idempotency, storage logic
-â”œâ”€â”€ terraform/
-â”‚   â”œâ”€â”€ versions.tf               # Terraform + provider versions, S3 backend
-â”‚   â”œâ”€â”€ variables.tf              # alert_email, project
-â”‚   â”œâ”€â”€ main.tf                   # S3, SNS, IAM, Lambda, trigger, log group
-â”‚   â”œâ”€â”€ reliability.tf            # DynamoDB, SQS dead-letter queue, failure routing, alarm
-â”‚   â””â”€â”€ outputs.tf                # bucket name, Lambda name, SNS topic ARN
-â”œâ”€â”€ scripts/                      # helpers to generate and validate synthetic data
-â”œâ”€â”€ data/
-â”‚   â””â”€â”€ solar_telemetry.csv       # synthetic telemetry (3,452 rows)
-â””â”€â”€ reports/
-    â”œâ”€â”€ incident_register.csv     # sample incident output
-    â”œâ”€â”€ solar_telemetry_incidents.csv   # output from the deployed run
-    â”œâ”€â”€ *.pbix                    # Power BI dashboards
-    â””â”€â”€ screenshots/              # deployment evidence
+solar-asset-monitoring/
+│
+├── .github/
+│   └── workflows/
+│       └── ci.yml
+│
+├── src/
+│   ├── processor/
+│   │   ├── handler.py
+│   │   ├── cloudwatch_metrics.py
+│   │   ├── communication_incident_repository.py
+│   │   ├── communication_recovery.py
+│   │   ├── communication_watchdog.py
+│   │   ├── telemetry_repository.py
+│   │   └── watchdog_handler.py
+│   │
+│   └── ticket_processor/
+│       └── handler.py
+│
+├── tests/
+│   ├── test_cloudwatch_metrics.py
+│   ├── test_communication_incident_repository.py
+│   ├── test_communication_recovery.py
+│   ├── test_communication_recovery_integration.py
+│   ├── test_communication_watchdog.py
+│   ├── test_telemetry_repository.py
+│   ├── test_ticket_processor.py
+│   ├── test_watchdog_handler.py
+│   └── test_watchdog_notifications.py
+│
+├── terraform/
+│   ├── main.tf
+│   ├── automation.tf
+│   ├── reliability.tf
+│   ├── watchdog.tf
+│   ├── watchdog_alarms.tf
+│   ├── variables.tf
+│   ├── outputs.tf
+│   └── versions.tf
+│
+├── reports/
+│   └── screenshots/
+│
+├── linux-practice/
+│
+├── requirements-dev.txt
+├── pytest.ini
+└── README.md
 ```
 
----
-
-## Infrastructure (Terraform)
-
-`terraform apply` creates **16 resources**:
-
-| # | Resource | Purpose |
-|---|---|---|
-| 1 | `random_id` | Random suffix so the bucket name is globally unique |
-| 2 | `aws_s3_bucket` | Holds `telemetry/` input and `processed/` output |
-| 3 | `aws_s3_bucket_public_access_block` | All four public-access blocks enabled |
-| 4 | `aws_sns_topic` | Alert channel |
-| 5 | `aws_sns_topic_subscription` | Email subscription (must be confirmed once) |
-| 6 | `aws_cloudwatch_log_group` | Lambda logs with 7-day retention |
-| 7 | `aws_iam_role` | Execution role assumed only by Lambda |
-| 8 | `aws_iam_role_policy` | Least-privilege permissions (see below) |
-| 9 | `aws_lambda_function` | Python 3.12, 256 MB, 30 s timeout, code packaged from `src/processor` |
-| 10 | `aws_lambda_permission` | Allows S3 to invoke the function |
-| 11 | `aws_s3_bucket_notification` | Trigger on `telemetry/*.csv` object creation |
-| 12 | `aws_dynamodb_table` | On-demand table `solar-monitoring-incidents`, keyed by site and inverter plus timestamp and incident type |
-| 13 | `aws_sqs_queue` | Dead-letter queue, encrypted, 14-day retention |
-| 14 | `aws_iam_role_policy` (second) | Adds `dynamodb:PutItem` and `BatchWriteItem` on the table and `sqs:SendMessage` on the queue |
-| 15 | `aws_lambda_function_event_invoke_config` | Two retries, then failed events go to the dead-letter queue |
-| 16 | `aws_cloudwatch_metric_alarm` | Notifies through SNS when the function reports errors |
-
-**Inputs:** `alert_email` (required), `project` (default `solar-monitoring`).
-**Outputs:** `bucket_name`, `lambda_name`, `sns_topic_arn`, `incidents_table`, `dlq_url`.
-**State:** stored in a separate, versioned, private S3 bucket with encryption and lock file (`use_lockfile = true`).
-
-**Bootstrap:** the GitHub login (OIDC provider, deploy role and its policy, 3 resources) lives in its own folder, `bootstrap/`, with its own state. It is applied once from a laptop, so the pipeline never manages, and can never destroy, its own credentials.
+The repository may contain additional supporting files and test modules. This overview highlights the main application and infrastructure components.
 
 ---
 
-## CI/CD pipeline
-
-```mermaid
-flowchart LR
-    DEV["Developer"] -->|"git push branch"| PR["Pull request"]
-    PR --> CI["CI workflow<br/>pytest + terraform fmt, validate, plan"]
-    CI -->|"checks pass"| MERGE["Merge to main"]
-    MERGE --> DEP["Deploy workflow<br/>pytest + terraform apply"]
-    DEP -->|"OIDC token"| STS["AWS STS<br/>temporary credentials"]
-    CI -.->|"OIDC token"| STS
-    STS --> AWS["S3, Lambda, SNS, SQS, DynamoDB, IAM, CloudWatch"]
-```
-
-| Workflow | Trigger | What it does |
-|---|---|---|
-| `ci.yml` | Pull request to `main` | Job 1: pytest. Job 2: OIDC login, `terraform fmt -check`, `init`, `validate`, `plan`. Changes nothing in AWS. |
-| `deploy.yml` | Push to `main` (when `src/`, `terraform/` or the workflow changes), or manual | pytest, then `terraform plan -out`, then `terraform apply` of that exact plan. Runs one at a time (`concurrency`). |
-| `destroy.yml` | Manual only | Requires typing `destroy`. Runs `terraform destroy`. |
-
-**How the login works (no stored keys)**
-
-1. GitHub issues a short-lived signed token for each workflow run.
-2. AWS trusts GitHub's OIDC provider and checks the token's subject. The trust policy accepts only this repository, identified by owner ID and repository ID, and only the `main` branch or pull requests.
-3. AWS returns temporary credentials for the role `github-actions-solar-monitoring`, which can only manage `solar-monitoring-*` resources.
-4. The credentials expire when the job ends.
-
-**Repository secrets used:** `AWS_ROLE_ARN`, `ALERT_EMAIL`, `AWS_ACCOUNT_ID` (the last one is referenced so GitHub masks it in public logs). None of them is an access key.
-
-## Security design
-
-| Control | Implementation |
-|---|---|
-| Private storage | S3 Block Public Access enabled on both the data bucket and the state bucket |
-| No stored AWS keys | GitHub Actions gets short-lived credentials through OIDC |
-| Scoped deploy role | Trust policy pinned to the repository's owner ID and repo ID, `main` branch and pull requests only. Permissions limited to `solar-monitoring-*` resources. The role cannot edit its own permissions |
-| Least privilege | Lambda role can only: read `telemetry/*`, write `processed/*`, publish to one SNS topic, write to one log group, write items to one DynamoDB table, send messages to one queue |
-| No secrets in code | No access keys, tokens or `.env` files in the repository |
-| Git hygiene | `*.tfvars`, `*.tfstate`, `.terraform/`, `*.zip` and raw screenshots are git-ignored |
-| State protection | Versioned and encrypted state bucket with locking |
-| Cost guardrails | AWS Budget alert, 7-day log retention, no VPC or NAT gateway |
-
----
-
-## Processing logic and data model
-
-### Input columns (CSV)
-
-| Column | Description |
-|---|---|
-| `timestamp` | Reading time |
-| `site_id`, `inverter_id` | Synthetic site and inverter identifiers |
-| `ac_power_kw` | AC output power |
-| `dc_voltage_v` | DC voltage |
-| `inverter_temp_c` | Inverter temperature |
-| `ghi_w_m2` | Solar irradiance |
-| `energy_kwh_interval` | Energy for the interval |
-| `expected_scenario` | Label used by the synthetic data generator |
-
-### Detection rules (demonstration thresholds)
-
-| Incident type | Condition | Severity |
-|---|---|---|
-| `ZERO_POWER` | Irradiance at least 200 W/mÂ² and AC power at most 1 kW | HIGH |
-| `HIGH_TEMPERATURE` | Inverter temperature at least 80 Â°C | HIGH |
-| `MISSING_TELEMETRY` | Gap above 5 minutes between consecutive readings of the same site and inverter | MEDIUM |
-
-These thresholds are illustrative. A production system would need equipment-specific limits, time windows and false-positive review.
-
-### Output columns (`processed/<name>_incidents.csv`)
-
-`timestamp, site_id, inverter_id, incident_type, severity, detail`
-
----
-
-## Tested results
-
-Deployed with Terraform in `ap-south-1` and tested end to end:
-
-| Check | Result |
-|---|---|
-| Terraform apply | 16 resources created through the GitHub Actions Deploy workflow |
-| Rows processed | 3,452 |
-| Rows skipped | 0 |
-| Incident records | 25 (12 `HIGH_TEMPERATURE`, 12 `ZERO_POWER`, 1 `MISSING_TELEMETRY`) |
-| Trigger | Automatic: output file appeared in `processed/` within seconds of upload |
-| Alert | Email received through SNS |
-| Lambda duration | About 433 ms (936 ms billed, including initialisation) |
-| Memory used | About 100 MB of 256 MB |
-| Unit tests | 20 passing |
-| Incident history | 25 incident items stored in DynamoDB. Re-processing is idempotent by design: the same incident always maps to the same key, covered by unit tests |
-| Failure handling | A deliberately unreadable file failed after retries and its event landed in the dead-letter queue |
-| Alarm | CloudWatch alarm changed from OK to ALARM on the failed invocation |
-| Deploy workflow | Green: tests passed, then plan and apply created the resources through OIDC |
-| Pull-request check | Green: pytest and Terraform plan passed (`No changes`) before merge |
-| Destroy workflow | Green: all resources removed from AWS |
-| Clean-up | `terraform destroy` (local or from the Destroy workflow) removes all resources |
-
-Each incident record is stored once in DynamoDB under a stable key, so the table holds a de-duplicated history.
-
----
-
-## Screenshots
-
-**GitHub Actions: Deploy, CI and Destroy runs**
-
-![GitHub Actions runs](reports/screenshots/github_actions_runs.png)
-
-**Deploy workflow, all steps green after the fix**
-
-![Deploy workflow](reports/screenshots/deploy_green.png)
-
-**Infrastructure created by Terraform**
-
-![Terraform apply](reports/screenshots/terraform_apply.png)
-
-**Input file in S3 (`telemetry/`)**
-
-![S3 input](reports/screenshots/s3_input.png)
-
-**Incident register written by Lambda (`processed/`)**
-
-![S3 output](reports/screenshots/s3_output.png)
-
-**Lambda execution log (rows, skipped, incidents)**
-
-![Lambda execution](reports/screenshots/lambda_execution.png)
-
-**Email alert delivered through SNS**
-
-![SNS alert](reports/screenshots/sns_alerts.png)
-
----
-
-## Run it yourself
+## Run locally
 
 ### Prerequisites
 
-- An AWS account with an IAM user and `aws configure` completed (region `ap-south-1`)
-- AWS CLI v2, Terraform 1.10 or newer, Python 3.12 or newer, Git
-- An email address that can receive the SNS confirmation
+- Windows PowerShell, macOS, or Linux.
+- Python 3.12 or compatible Python environment.
+- Git.
+- Terraform for infrastructure validation and planning.
+- AWS credentials only when interacting with AWS.
+- A Jira Cloud project and appropriately scoped credentials for live Jira integration tests.
 
-### 1. Clone
+Docker is not required for the local Python test workflow.
 
-```bash
-git clone https://github.com/<your-username>/solar-asset-monitoring.git
+### 1. Clone the repository
+
+```powershell
+git clone https://github.com/rushikeshgokhe/solar-asset-monitoring.git
 cd solar-asset-monitoring
 ```
 
-### 2. Create the Terraform state bucket (one time)
-
-Choose a globally unique name. PowerShell:
+### 2. Create a virtual environment
 
 ```powershell
-$STATE_BUCKET = "solar-tfstate-<unique-suffix>"
-aws s3api create-bucket --bucket $STATE_BUCKET --region ap-south-1 --create-bucket-configuration LocationConstraint=ap-south-1
-aws s3api put-bucket-versioning --bucket $STATE_BUCKET --versioning-configuration Status=Enabled
-aws s3api put-public-access-block --bucket $STATE_BUCKET --public-access-block-configuration BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
+python -m venv .venv
 ```
 
-Then put the same name in the `backend "s3"` block of `terraform/versions.tf`.
-
-### 3. Set your alert email
-
-Create `terraform/terraform.tfvars` (git-ignored):
-
-```hcl
-alert_email = "you@example.com"
-```
-
-### 4. Deploy
+### 3. Activate it
 
 ```powershell
-cd terraform
-terraform init
-terraform validate
-terraform plan
-terraform apply
+.\.venv\Scripts\Activate.ps1
 ```
 
-Expected: `Plan: 11 to add, 0 to change, 0 to destroy.`
-
-### 5. Confirm the email subscription
-
-AWS sends a **Subscription Confirmation** email. Click **Confirm subscription**. Without this, alerts are not delivered.
-
-### 6. Test the pipeline
+### 4. Install development dependencies
 
 ```powershell
-$BUCKET = terraform output -raw bucket_name
-aws s3 cp ..\data\solar_telemetry.csv s3://$BUCKET/telemetry/
-aws s3 ls s3://$BUCKET/processed/
-aws logs tail /aws/lambda/solar-monitoring-processor --since 10m
+python -m pip install -r requirements-dev.txt
 ```
 
-On macOS or Linux use `BUCKET=$(terraform output -raw bucket_name)` and forward slashes in paths.
+### 5. Run tests
 
-### Optional: deploy through the CI/CD pipeline
+```powershell
+python -m pytest .\tests -v
+```
 
-1. In `bootstrap/main.tf`, set the backend `bucket` to your state bucket and `github_repo` to your own `owner@<owner-id>/repo@<repo-id>` value (see Troubleshooting). Create `bootstrap/terraform.tfvars` with `state_bucket = "<your-state-bucket>"`.
-2. Run `terraform init` and `terraform apply` inside `bootstrap/`. Copy the `github_actions_role_arn` output.
-3. In your GitHub repository, add the secrets `AWS_ROLE_ARN`, `ALERT_EMAIL` and `AWS_ACCOUNT_ID`.
-4. Push to `main`. The Deploy workflow creates the infrastructure. Use the Destroy workflow to remove it.
-
-You should see `solar_telemetry_incidents.csv` in `processed/`, a log line with `"rows": 3452` and `"incidents": 25`, and an alert email.
+The test suite uses mocks and local test data for its automated checks. AWS deployment is not required to run the local unit tests.
 
 ---
 
-## Run the tests
+## Terraform workflow
 
-```bash
-pip install -r requirements-dev.txt
-python -m pytest -q
+Terraform configuration is located in the `terraform/` directory.
+
+Before planning, make sure the backend and required variables are configured for your own AWS account.
+
+### Format and validate
+
+```powershell
+terraform -chdir=terraform fmt
+terraform -chdir=terraform validate
 ```
 
-20 tests: boundary checks for each rule (for example exactly 200 W/mÂ², exactly 80 Â°C, exactly 5 minutes), unsorted input, per-inverter gap logic, malformed-row handling, CSV output, handler guards against wrong prefixes and file types, and the DynamoDB item keys, idempotent keys and storage logic (tested with a fake table, so no AWS is needed).
+### Preview changes
+
+```powershell
+terraform -chdir=terraform plan
+```
+
+Review the plan carefully before any deployment.
+
+**Do not run `terraform apply` unless you intentionally want to create the AWS resources and have reviewed the expected charges and configuration.**
+
+The EventBridge schedules are disabled by default in the current configuration.
 
 ---
 
-## Cost and clean-up
+## Cost awareness and cleanup
 
-The design is built for the AWS Free Tier at this scale: Lambda, SNS email, SQS, S3 and CloudWatch usage is tiny, DynamoDB uses on-demand billing (no idle charge, about 25 writes per test file), logs expire after 7 days, and there is no NAT gateway or VPC. Charges depend on your account and usage, so set an AWS Budget alert.
+The project uses serverless and managed AWS services, but AWS services are not automatically free. Actual charges depend on account eligibility, region, service usage, retention, and current AWS pricing.
 
-Delete everything when you finish:
+Cost-conscious design choices include:
 
-```powershell
-cd terraform
-terraform destroy
-```
+- Lambda instead of continuously running compute.
+- DynamoDB on-demand billing.
+- No NAT gateway or always-on EC2 instance.
+- Configurable EventBridge schedules.
+- CloudWatch log retention.
+- S3 lifecycle expiration for configured object prefixes.
+- Destroying demonstration infrastructure when it is no longer required.
 
-This removes all 16 resources. The state bucket is created manually, so delete it separately if you no longer need it.
+Before deploying, review the AWS pricing for every resource in the Terraform plan.
+
+When you intentionally deploy a test environment, clean it up using the appropriate Terraform destroy workflow and verify that no billable resources remain. Review remote state storage separately; do not delete a state bucket while it is still needed.
 
 ---
 
@@ -444,58 +537,60 @@ This removes all 16 resources. The state bucket is created manually, so delete i
 
 | Decision | Reason |
 |---|---|
-| Rules separated from the Lambda handler (`rules.py`) | Pure functions are easy to unit test without AWS |
-| Handler reads bucket and key from the S3 event | Works for any uploaded file instead of one hard-coded name |
-| Separate `telemetry/` and `processed/` prefixes with a filtered trigger | Prevents recursive invocations |
-| Terraform with remote state, versioning and locking | Safe, repeatable and recoverable infrastructure |
-| Inline least-privilege IAM policy scoped to prefixes | Limits the impact of any misconfiguration |
-| 7-day log retention | Keeps storage and cost minimal |
-| Lambda outside a VPC | No NAT gateway cost and no networking needed for S3 and SNS |
-| `force_destroy = true` on the data bucket | Lets `terraform destroy` clean up a demo environment completely |
-| DynamoDB key from site, inverter, timestamp and incident type, written with overwrite | The same incident always maps to the same item, so reruns are idempotent |
-| DynamoDB on-demand billing | No idle cost and no capacity planning at this scale |
-| Lambda on-failure destination to SQS with two retries | Failed events are kept for 14 days instead of being lost |
-| Alarm on the Lambda `Errors` metric with a 1-minute period | Fast notification of any failing invocation |
+| Serverless processing | Avoids maintaining continuously running servers |
+| S3 event-driven ingestion | Starts processing when telemetry arrives |
+| Separate generator and processor | Keeps synthetic data generation independent from ingestion |
+| Pure Python processing logic | Easier to test without AWS |
+| DynamoDB incident records | Supports incident persistence and lifecycle operations |
+| Separate last-seen records | Supports device communication-health evaluation |
+| Dedicated watchdog Lambda | Separates communication monitoring from file processing |
+| SQS ticket queue | Decouples incident detection from Jira API calls |
+| Ticket reservation | Reduces concurrent duplicate ticket creation |
+| SSM SecureString | Keeps Jira credentials out of application source code |
+| SNS retry handling | Handles selected transient notification failures |
+| CloudWatch custom metrics | Makes device health and watchdog behavior measurable |
+| Terraform | Makes infrastructure repeatable and reviewable |
+| GitHub OIDC | Avoids storing long-lived AWS access keys in CI |
 
 ---
 
-## Challenges and how I solved them
+## Known limitations
 
-| Challenge | Cause | How I solved it |
-|---|---|---|
-| `terraform init` could not download providers | The home router's DNS was not answering. Pings worked, but name lookups failed | Compared lookups against my router and against 8.8.8.8, then set DNS to 8.8.8.8 and 1.1.1.1 on the Wi-Fi connection that was actually in use |
-| GitHub Actions could not assume the AWS role (`Not authorized to perform sts:AssumeRoleWithWebIdentity`) | GitHub's token subject now contains numeric owner and repository IDs, while my trust rule expected the older name-only format | Read the real subject from the CloudTrail record of the failed login, then pinned the trust rule to the exact IDs. This is also more secure |
-| Deploy failed creating the DynamoDB table (`Credentials-sourced account ID parameter is invalid`) | DynamoDB is the first AWS service whose endpoint can use the account ID, which the AWS SDK reads from an environment variable named `AWS_ACCOUNT_ID`. My workflow used that name for a log-masking secret | Renamed my variable to `ACCOUNT_ID_MASK` and re-saved the secret without hidden whitespace. Terraform's state meant the next run only created what was missing |
-| Pushes rejected with "fetch first" | Files had been added through the GitHub website, so GitHub held commits my laptop did not | `git pull --rebase`, never `--force`. Afterwards I added and pushed only from the laptop |
-| Duplicate Terraform resources and a doubled environment variable | The same code ended up in two files, and a pasted block landed on top of an existing line | One file per topic, `git diff` before every commit, and `terraform fmt` plus `validate` before pushing |
-| Private details in screenshots | Console pages show the account number and browser tabs | Cropped every screenshot, moved raw captures out of the repository and added them to `.gitignore` |
+- Telemetry is synthetic; there is no live OEM, inverter, or data logger API integration.
+- Incident thresholds are demonstration rules, not production-approved engineering limits.
+- Missing telemetry detection in the CSV processor is based on gaps between records in the input data.
+- The communication watchdog uses stored last-seen timestamps and a configured stale threshold.
+- Notification retries do not provide a durable outbox or guaranteed eventual delivery.
+- Jira and DynamoDB cannot participate in one atomic transaction; a failure between Jira creation and saving the issue ID may require reconciliation.
+- The expanded Terraform configuration has been planned and validated locally but has not been redeployed to AWS.
+- The platform is a portfolio demonstration, not a production-ready solar O&M service.
 
-**What I took from it:** read the whole error message, find the real evidence (CloudTrail, `git diff`, `terraform plan`) before changing anything, work on a branch, and never name your own variables like variables the cloud tools read.
+---
+
+## Future improvements
+
+- Integrate real equipment telemetry APIs using securely managed credentials.
+- Add durable notification delivery using an outbox or retry queue.
+- Improve Jira reconciliation for uncertain API outcomes.
+- Add configurable site- and inverter-specific thresholds.
+- Introduce richer operational dashboards.
+- Add more integration tests using isolated AWS test environments.
+- Add deployment evidence for the expanded watchdog and ticket automation architecture.
+- Evaluate additional observability and incident-management integrations.
 
 ---
 
 ## Skills demonstrated
 
-AWS (S3, Lambda, SNS, SQS, DynamoDB, IAM, CloudWatch), Terraform and Infrastructure as Code, GitHub Actions CI/CD with OIDC, event-driven architecture, serverless design, least-privilege security, Python, pytest, Git and GitHub, observability and structured logging, cost control on the AWS Free Tier, Power BI and DAX reporting, technical documentation.
-
----
-
-## Troubleshooting
-
-| Problem | Likely cause and fix |
-|---|---|
-| `terraform init` cannot reach `registry.terraform.io` | DNS or network issue. Flush DNS, set DNS to 8.8.8.8 and 1.1.1.1, or use another network |
-| `Reference to undeclared resource` | A `.tf` file is missing or unsaved (for example `main.tf`) |
-| No alert email | The SNS subscription was not confirmed. Click the link in the confirmation email, then upload the CSV again |
-| Nothing in `processed/` | Upload to the `telemetry/` prefix with a `.csv` extension, then check the CloudWatch log group |
-| `BucketAlreadyExists` for the state bucket | Bucket names are global. Choose a different suffix |
-| `Not authorized to perform sts:AssumeRoleWithWebIdentity` in GitHub Actions | The trust rule must match the token's subject exactly. It now contains numeric IDs: `repo:<owner>@<owner-id>/<repo>@<repo-id>:ref:refs/heads/main`. Read the real value from CloudTrail (`AssumeRoleWithWebIdentity` events) and update `bootstrap/main.tf` |
-| `Credentials-sourced account ID parameter is invalid` on DynamoDB `CreateTable` | The AWS SDK reads an environment variable named `AWS_ACCOUNT_ID`. Do not use `AWS_*` names for your own variables (this repo uses `ACCOUNT_ID_MASK`), and keep secrets free of spaces and line breaks |
-| `Repository not found` on `git push` | Wrong username or repository name in the remote URL. Check `git remote -v` |
+AWS cloud services, serverless architecture, Python automation, Terraform, Infrastructure as Code, AWS IAM, S3 event notifications, Lambda, EventBridge, DynamoDB, SQS, SNS, Systems Manager Parameter Store, CloudWatch Logs and Metrics, incident lifecycle management, monitoring and alerting, Jira REST API integration, pytest, moto, Git, GitHub Actions, OIDC, reliability engineering, and cost-aware cloud design.
 
 ---
 
 ## Author
 
-**Rushikesh Gokhe**: Cloud, DevOps and Python automation
-[LinkedIn](https://linkedin.com/in/rushikeshgokhe) Â· [GitHub](https://github.com/rushikeshgokhe)
+**Rushikesh Gokhe**
+
+Cloud Engineering | AWS | Python Automation | Infrastructure as Code
+
+- GitHub: https://github.com/rushikeshgokhe
+- LinkedIn: https://linkedin.com/in/rushikeshgokhe
