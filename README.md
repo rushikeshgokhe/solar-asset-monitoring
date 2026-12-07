@@ -181,8 +181,8 @@ The telemetry processor evaluates synthetic inverter readings using configured r
 
 | Detection rule | Condition | Severity |
 |---|---|---|
-| ZERO_POWER | GHI Ã¢â€°Â¥ 200 W/mÃ‚Â² and AC power Ã¢â€°Â¤ 1.0 kW | HIGH |
-| HIGH_TEMPERATURE | Inverter temperature Ã¢â€°Â¥ 80Ã‚Â°C | HIGH |
+| ZERO_POWER | GHI >= 200 W/m2 and AC power <= 1.0 kW | HIGH |
+| HIGH_TEMPERATURE | Inverter temperature >= 80 degrees C | HIGH |
 | MISSING_TELEMETRY | Telemetry gap greater than 5 minutes | MEDIUM |
 
 ### Example monitored data
@@ -261,13 +261,13 @@ The platform maintains incident records and tracks changes in incident state.
 ### Telemetry incident lifecycle
 
 ```text
-NEW Ã¢â€ â€™ OPEN Ã¢â€ â€™ RESOLVED
+NEW -> OPEN -> RESOLVED
 ```
 
 ### Communication incident lifecycle
 
 ```text
-OPEN Ã¢â€ â€™ CLOSED
+OPEN -> CLOSED
 ```
 
 Communication incidents can also be reopened if a previously recovered device becomes stale again.
@@ -350,62 +350,53 @@ Terraform provisions the AWS infrastructure, including:
 
 ```text
 solar-asset-monitoring/
-Ã¢â€â€š
-Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ .github/
-Ã¢â€â€š   Ã¢â€â€Ã¢â€â‚¬Ã¢â€â‚¬ workflows/
-Ã¢â€â€š       Ã¢â€â€Ã¢â€â‚¬Ã¢â€â‚¬ ci.yml
-Ã¢â€â€š
-Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ reports/
-Ã¢â€â€š   Ã¢â€â€Ã¢â€â‚¬Ã¢â€â‚¬ screenshots/
-Ã¢â€â€š       Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ 01-github-actions.png
-Ã¢â€â€š       Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ 02-aws-lambda-functions.png
-Ã¢â€â€š       Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ 03-dynamodb-incidents.png
-Ã¢â€â€š       Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ 04-sqs-queues.png
-Ã¢â€â€š       Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ 05-cloudwatch-logs.png
-Ã¢â€â€š       Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ 06-jira-ticket-kan5.png
-Ã¢â€â€š       Ã¢â€â€Ã¢â€â‚¬Ã¢â€â‚¬ 07-jira-ticket-kan6.png
-Ã¢â€â€š
-Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ src/
-Ã¢â€â€š   Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ processor/
-Ã¢â€â€š   Ã¢â€â€š   Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ handler.py
-Ã¢â€â€š   Ã¢â€â€š   Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ communication_watchdog.py
-Ã¢â€â€š   Ã¢â€â€š   Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ communication_incident_repository.py
-Ã¢â€â€š   Ã¢â€â€š   Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ communication_recovery.py
-Ã¢â€â€š   Ã¢â€â€š   Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ telemetry_repository.py
-Ã¢â€â€š   Ã¢â€â€š   Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ watchdog_handler.py
-Ã¢â€â€š   Ã¢â€â€š   Ã¢â€â€Ã¢â€â‚¬Ã¢â€â‚¬ cloudwatch_metrics.py
-Ã¢â€â€š   Ã¢â€â€š
-Ã¢â€â€š   Ã¢â€â€Ã¢â€â‚¬Ã¢â€â‚¬ ticket_processor/
-Ã¢â€â€š       Ã¢â€â€Ã¢â€â‚¬Ã¢â€â‚¬ handler.py
-Ã¢â€â€š
-Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ terraform/
-Ã¢â€â€š   Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ main.tf
-Ã¢â€â€š   Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ automation.tf
-Ã¢â€â€š   Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ reliability.tf
-Ã¢â€â€š   Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ watchdog.tf
-Ã¢â€â€š   Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ watchdog_alarms.tf
-Ã¢â€â€š   Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ variables.tf
-Ã¢â€â€š   Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ outputs.tf
-Ã¢â€â€š   Ã¢â€â€Ã¢â€â‚¬Ã¢â€â‚¬ versions.tf
-Ã¢â€â€š
-Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ tests/
-Ã¢â€â€š   Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ test_ticket_processor.py
-Ã¢â€â€š   Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ test_cloudwatch_metrics.py
-Ã¢â€â€š   Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ test_communication_watchdog.py
-Ã¢â€â€š   Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ test_communication_incident_repository.py
-Ã¢â€â€š   Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ test_communication_recovery.py
-Ã¢â€â€š   Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ test_communication_recovery_integration.py
-Ã¢â€â€š   Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ test_telemetry_repository.py
-Ã¢â€â€š   Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ test_watchdog_handler.py
-Ã¢â€â€š   Ã¢â€â€Ã¢â€â‚¬Ã¢â€â‚¬ test_watchdog_notifications.py
-Ã¢â€â€š
-Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ .gitignore
-Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ README.md
-Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ pytest.ini
-Ã¢â€â€Ã¢â€â‚¬Ã¢â€â‚¬ requirements-dev.txt
-```
-
----
+|-- .github/
+|   |-- workflows/
+|       |-- ci.yml
+|       |-- deploy.yml
+|-- reports/
+|   |-- screenshots/
+|       |-- 01-github-actions.png
+|       |-- 02-aws-lambda-functions.png
+|       |-- 03-dynamodb-incidents.png
+|       |-- 04-sqs-queues.png
+|       |-- 05-cloudwatch-logs.png
+|       |-- 06-jira-ticket-kan5.png
+|       |-- 07-jira-ticket-kan6.png
+|-- src/
+|   |-- processor/
+|   |   |-- handler.py
+|   |   |-- communication_watchdog.py
+|   |   |-- communication_incident_repository.py
+|   |   |-- communication_recovery.py
+|   |   |-- telemetry_repository.py
+|   |   |-- watchdog_handler.py
+|   |   |-- cloudwatch_metrics.py
+|   |-- ticket_processor/
+|       |-- handler.py
+|-- terraform/
+|   |-- main.tf
+|   |-- automation.tf
+|   |-- reliability.tf
+|   |-- watchdog.tf
+|   |-- watchdog_alarms.tf
+|   |-- variables.tf
+|   |-- outputs.tf
+|   |-- versions.tf
+|-- tests/
+|   |-- test_ticket_processor.py
+|   |-- test_cloudwatch_metrics.py
+|   |-- test_communication_watchdog.py
+|   |-- test_communication_incident_repository.py
+|   |-- test_communication_recovery.py
+|   |-- test_communication_recovery_integration.py
+|   |-- test_telemetry_repository.py
+|   |-- test_watchdog_handler.py
+|   |-- test_watchdog_notifications.py
+|-- .gitignore
+|-- README.md
+|-- pytest.ini
+|-- requirements-dev.txt
 
 ## Local setup and testing
 
